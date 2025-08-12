@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PTAX USD/CAD – Gerador (CSV/JSON)</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 0; background: #f8fafc; color: #0f172a; }
+    .container { max-width: 980px; margin: 0 auto; padding: 24px; }
+    h1 { font-size: 22px; margin: 0 0 4px; }
+    .sub { color: #475569; font-size: 14px; margin-bottom: 16px; }
+    .card { background: #fff; border-radius: 16px; box-shadow: 0 8px 24px rgba(15,23,42,.06); padding: 16px; margin-bottom: 16px; }
+    label { font-size: 13px; font-weight: 600; margin-bottom: 6px; display: block; }
+    input[type="date"] { padding: 8px 10px; border-radius: 12px; border: 1px solid #cbd5e1; font-size: 14px; }
+    button { padding: 9px 14px; border-radius: 12px; border: 1px solid #0f172a; background: #0f172a; color: #fff; cursor: pointer; }
+    button.ghost { background: transparent; color: #0f172a; border-color: #cbd5e1; }
+    button[disabled] { opacity: .6; cursor: not-allowed; }
+    .row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; align-items: end; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 8px; text-align: right; border-top: 1px solid #e2e8f0; white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    thead th { background: #f1f5f9; position: sticky; top: 0; }
+    .muted { color: #64748b; font-size: 12px; }
+    .actions { display: flex; gap: 8px; }
+    .tablewrap { max-height: 420px; overflow: auto; border-radius: 12px; }
+    .headerrow { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
+    .link { background:transparent; color:#0f172a; border:1px solid #cbd5e1; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>PTAX USD/CAD – Gerador</h1>
+    <div class="sub">Busca PTAX BRL/USD & BRL/CAD, faz forward-fill e permite exportar <b>CSV</b> (pt‑BR) ou <b>JSON</b>.</div>
+
+    <section class="card">
+      <div class="row">
+        <div>
+          <label>Data inicial</label>
+          <input id="start" type="date" />
+        </div>
+        <div>
+          <label>Data final</label>
+          <input id="end" type="date" />
+        </div>
+        <div class="actions">
+          <button id="run">Buscar & Gerar</button>
+          <button id="downloadCsv" class="ghost" disabled>Baixar CSV</button>
+          <button id="downloadJson" class="ghost" disabled>Baixar JSON</button>
+        </div>
+      </div>
+      <div id="status" style="margin-top:10px;" class="muted"></div>
+    </section>
+
+    <section id="tableSec" class="card" style="display:none">
+      <div class="headerrow">
+        <strong>Prévia de dados <span id="rowsCount"></span></strong>
+        <button id="toggle" class="link">Mostrar tudo</button>
+      </div>
+      <div class="tablewrap">
+        <table id="tbl">
+          <thead>
+            <tr>
+              <th>Data</th>
+              <th>BRL/USD compra</th>
+              <th>BRL/USD venda</th>
+              <th>BRL/USD média</th>
+              <th>BRL/CAD compra</th>
+              <th>BRL/CAD venda</th>
+              <th>BRL/CAD média</th>
+              <th>USD/CAD sintético</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="muted" style="margin-top:8px;">Fonte: BCB – Olinda/PTAX (via proxy local).</div>
+    </section>
+  </div>
+
+  <script>
+    const z = (n) => String(n).padStart(2,"0");
+    const ymd = (d) => `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}`;
+    const fromYMD = (s) => { const [Y,M,D] = s.split("-").map(v=>parseInt(v,10)); return new Date(Y, M-1, D); };
+    const addDays = (d,n) => { const dd = new Date(d); dd.setDate(dd.getDate()+n); return dd; };
+    const buildCalendar = (a,b) => { const out=[]; for(let d=new Date(a); d<=b; d=addDays(d,1)) out.push(ymd(d)); return out; };
+    const num6 = (n)=> (n==null||isNaN(n))? "" : (Math.round(n*1e6)/1e6).toFixed(6).replace(".",",");
+
+    async function fetchPTAX(moeda, startDate, endDate) {
+      const url = `/api/ptax?`+
+        `moeda=${encodeURIComponent(moeda)}`+
+        `&dataInicial=${encodeURIComponent(z(startDate.getMonth()+1)+'-'+z(startDate.getDate())+'-'+startDate.getFullYear())}`+
+        `&dataFinalCotacao=${encodeURIComponent(z(endDate.getMonth()+1)+'-'+z(endDate.getDate())+'-'+endDate.getFullYear())}`;
+      const r = await fetch(url);
+      if (!r.ok) throw new Error("Falha ao buscar PTAX " + moeda);
+      const j = await r.json();
+      const rows = Array.isArray(j?.value) ? j.value : [];
+      const dayMap = new Map();
+      rows
+        .map(row => ({
+          data: ymd(new Date(row.dataHoraCotacao)),
+          compra: Number(row.cotacaoCompra),
+          venda: Number(row.cotacaoVenda),
+          ts: new Date(row.dataHoraCotacao).getTime(),
+        }))
+        .sort((a,b)=>a.ts-b.ts)
+        .forEach(it => { dayMap.set(it.data, { compra: it.compra, venda: it.venda }); });
+      return dayMap;
+    }
+
+    function forwardFillSeries(calendar, sparseMap) {
+      const out = new Map(); let last = null;
+      for (const day of calendar) { if (sparseMap.has(day)) last = sparseMap.get(day); if (last) out.set(day, last); }
+      return out;
+    }
+
+    function buildRows(startDate, endDate, usdMap, cadMap) {
+      const cal = buildCalendar(startDate, endDate);
+      const usdFF = forwardFillSeries(cal, usdMap);
+      const cadFF = forwardFillSeries(cal, cadMap);
+      const rows = [];
+      for (const day of cal) {
+        const u = usdFF.get(day) || { compra:null, venda:null };
+        const c = cadFF.get(day) || { compra:null, venda:null };
+        const mu = (u.compra!=null && u.venda!=null) ? (u.compra+u.venda)/2 : null;
+        const mc = (c.compra!=null && c.venda!=null) ? (c.compra+c.venda)/2 : null;
+        const usdcad = (mu!=null && mc!=null && mc!==0) ? (mu/mc) : null;
+        rows.push({ data: day,
+          brl_usd_compra: u.compra, brl_usd_venda: u.venda, brl_usd_media: mu,
+          brl_cad_compra: c.compra, brl_cad_venda: c.venda, brl_cad_media: mc,
+          usd_cad_sintetico: usdcad
+        });
+      }
+      return rows;
+    }
+
+    // CSV & JSON
+    function rowsToCSV(rows) {
+      const header = ["data","brl_usd_compra","brl_usd_venda","brl_usd_media","brl_cad_compra","brl_cad_venda","brl_cad_media","usd_cad_sintetico"].join(";");
+      const lines = rows.map(r => [
+        r.data, num6(r.brl_usd_compra), num6(r.brl_usd_venda), num6(r.brl_usd_media),
+        num6(r.brl_cad_compra), num6(r.brl_cad_venda), num6(r.brl_cad_media), num6(r.usd_cad_sintetico)
+      ].join(";"));
+      return [header, ...lines].join("\r\n");
+    }
+    function rowsToJSON(rows) { return JSON.stringify(rows, null, 2); }
+    function downloadBlob(name, text, mime="text/plain;charset=utf-8;") {
+      const blob = new Blob([text], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    }
+
+    // UI elements
+    const startEl = document.getElementById("start");
+    const endEl = document.getElementById("end");
+    const runBtn = document.getElementById("run");
+    const dlCsvBtn = document.getElementById("downloadCsv");
+    const dlJsonBtn = document.getElementById("downloadJson");
+    const statusEl = document.getElementById("status");
+    const tableSec = document.getElementById("tableSec");
+    const tbody = document.querySelector("#tbl tbody");
+    const rowsCount = document.getElementById("rowsCount");
+    const toggleBtn = document.getElementById("toggle");
+
+    const today = new Date(); const yearAgo = new Date(); yearAgo.setFullYear(yearAgo.getFullYear()-1);
+    startEl.value = ymd(yearAgo); endEl.value = ymd(today);
+
+    let rows = []; let showAll = false;
+
+    function render() {
+      const data = showAll ? rows : rows.slice(0, 30);
+      tbody.innerHTML = data.map(r => `
+        <tr>
+          <td style="text-align:left">${r.data}</td>
+          <td>${num6(r.brl_usd_compra)}</td>
+          <td>${num6(r.brl_usd_venda)}</td>
+          <td>${num6(r.brl_usd_media)}</td>
+          <td>${num6(r.brl_cad_compra)}</td>
+          <td>${num6(r.brl_cad_venda)}</td>
+          <td>${num6(r.brl_cad_media)}</td>
+          <td>${num6(r.usd_cad_sintetico)}</td>
+        </tr>`).join("");
+      rowsCount.textContent = `(${rows.length} dias)`;
+      toggleBtn.textContent = showAll ? "Mostrar menos" : "Mostrar tudo";
+    }
+
+    toggleBtn.addEventListener("click", () => { showAll = !showAll; render(); });
+
+    runBtn.addEventListener("click", async () => {
+      try {
+        statusEl.textContent = "Buscando cotações…";
+        runBtn.disabled = true; dlCsvBtn.disabled = true; dlJsonBtn.disabled = true; tableSec.style.display = "none";
+        rows = [];
+        const a = fromYMD(startEl.value), b = fromYMD(endEl.value);
+        if (b < a) throw new Error("Data final anterior à inicial.");
+        const [usdMap, cadMap] = await Promise.all([ fetchPTAX("USD", a, b), fetchPTAX("CAD", a, b) ]);
+        rows = buildRows(a, b, usdMap, cadMap);
+        tableSec.style.display = "";
+        dlCsvBtn.disabled = rows.length === 0; dlJsonBtn.disabled = rows.length === 0;
+        render();
+        statusEl.textContent = "Pronto para baixar.";
+      } catch (e) {
+        console.error(e);
+        statusEl.textContent = e.message || String(e);
+      } finally {
+        runBtn.disabled = false;
+      }
+    });
+
+    dlCsvBtn.addEventListener("click", () => {
+      if (!rows.length) return;
+      const csv = rowsToCSV(rows);
+      downloadBlob(`ptax_usd_cad_${startEl.value}_a_${endEl.value}.csv`, "\uFEFF"+csv, "text/csv;charset=utf-8;");
+    });
+    dlJsonBtn.addEventListener("click", () => {
+      if (!rows.length) return;
+      const json = rowsToJSON(rows);
+      downloadBlob(`ptax_usd_cad_${startEl.value}_a_${endEl.value}.json`, json, "application/json;charset=utf-8;");
+    });
+  </script>
+</body>
+</html>
