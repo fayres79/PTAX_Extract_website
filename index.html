@@ -73,7 +73,7 @@
           <tbody></tbody>
         </table>
       </div>
-      <div class="muted" style="margin-top:8px;">Fonte: BCB – Olinda/PTAX (via proxy local).</div>
+      <div class="muted" style="margin-top:8px;">Fonte: BCB – Olinda/PTAX.</div>
     </section>
   </div>
 
@@ -86,10 +86,13 @@
     const num6 = (n)=> (n==null||isNaN(n))? "" : (Math.round(n*1e6)/1e6).toFixed(6).replace(".",",");
 
     async function fetchPTAX(moeda, startDate, endDate) {
-      const url = `/api/ptax?`+
-        `moeda=${encodeURIComponent(moeda)}`+
-        `&dataInicial=${encodeURIComponent(z(startDate.getMonth()+1)+'-'+z(startDate.getDate())+'-'+startDate.getFullYear())}`+
-        `&dataFinalCotacao=${encodeURIComponent(z(endDate.getMonth()+1)+'-'+z(endDate.getDate())+'-'+endDate.getFullYear())}`;
+      const dataInicial = `${z(startDate.getMonth()+1)}-${z(startDate.getDate())}-${startDate.getFullYear()}`;
+      const dataFinalCotacao = `${z(endDate.getMonth()+1)}-${z(endDate.getDate())}-${endDate.getFullYear()}`;
+
+      // Direct URL to the Central Bank of Brazil (BCB) API
+      const bcbUrl = `https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/CotacaoMoedaPeriodo(moeda=@moeda,dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)`;
+      const url = `${bcbUrl}?@moeda='${encodeURIComponent(moeda)}'&@dataInicial='${encodeURIComponent(dataInicial)}'&@dataFinalCotacao='${encodeURIComponent(dataFinalCotacao)}'&$top=100000&$format=json`;
+
       const r = await fetch(url);
       if (!r.ok) throw new Error("Falha ao buscar PTAX " + moeda);
       const j = await r.json();
